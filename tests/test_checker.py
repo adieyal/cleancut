@@ -97,3 +97,42 @@ def test_a_dotted_mapping_overrides_its_parent(project, capsys):
     code, err = run(project, {"persistence/clock.py": "from datetime import datetime\n\n"
                               "def now() -> datetime:\n    return datetime.now()\n"}, capsys)
     assert code == 0, err
+
+
+def exclude(project, *patterns):
+    pyproject = project / "pyproject.toml"
+    text = pyproject.read_text(encoding="utf-8")
+    listed = ", ".join(f'"{pattern}"' for pattern in patterns)
+    pyproject.write_text(text.replace("[tool.clean-architecture]\n",
+                                      f"[tool.clean-architecture]\nexclude = [{listed}]\n", 1),
+                         encoding="utf-8")
+
+
+def test_an_excluded_file_in_a_module_root_is_not_a_layout_finding(project, capsys):
+    exclude(project, f"{MODULE}/utils.py")
+    code, err = run(project, VIOLATIONS["CA002"], capsys)
+    assert code == 0, err
+
+
+def test_an_excluded_folder_in_a_module_root_is_not_a_layout_finding(project, capsys):
+    exclude(project, f"{MODULE}/legacy/*")
+    (project / "src" / "demo" / MODULE / "legacy").mkdir()
+    code, err = run(project, {f"{MODULE}/legacy/__init__.py": "", f"{MODULE}/legacy/old.py": "VALUE = 1\n"},
+                    capsys)
+    assert code == 0, err
+
+
+def test_a_folder_only_partly_excluded_is_still_a_layout_finding(project, capsys):
+    exclude(project, f"{MODULE}/legacy/old.py")
+    (project / "src" / "demo" / MODULE / "legacy").mkdir()
+    code, err = run(project, {f"{MODULE}/legacy/__init__.py": "", f"{MODULE}/legacy/old.py": "VALUE = 1\n"},
+                    capsys)
+    assert code == 1, err
+    assert f"{MODULE}/legacy:1: CA002 " in err
+
+
+def test_excluding_one_file_still_reports_the_others(project, capsys):
+    exclude(project, f"{MODULE}/old.py")
+    code, err = run(project, VIOLATIONS["CA002"], capsys)
+    assert code == 1, err
+    assert f"{MODULE}/utils.py:1: CA002 " in err
