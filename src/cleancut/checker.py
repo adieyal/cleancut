@@ -366,7 +366,7 @@ def check_module_layout(config: Config, files: list[Path]) -> Iterator[Finding]:
     modules_dir = config.package_dir / config.modules
     for directory in sorted(p for p in modules_dir.glob("*") if p.is_dir() and p.name != "__pycache__"):
         for entry in sorted(directory.iterdir()):
-            if entry.name not in allowed:
+            if entry.name not in allowed and not is_excluded(entry, config):
                 yield Finding(entry, 1, "CA002", "a module root holds only __init__.py, facade.py, "
                               "domain.py or domain/, and application/")
         if (directory / "domain.py").exists() and (directory / "domain").exists():
@@ -663,12 +663,21 @@ def bad_suppressions(source: SourceFile) -> Iterator[Finding]:
             yield Finding(source.path, number, "CA000", "write suppressions as `# arch: CA012 - reason`")
 
 
+def is_excluded(path: Path, config: Config) -> bool:
+    """A path an ``exclude`` glob matches, or a folder whose every Python file is excluded."""
+    relative = path.relative_to(config.package_dir).as_posix()
+    if any(fnmatch.fnmatch(relative, pattern) for pattern in config.exclude):
+        return True
+    if not path.is_dir():
+        return False
+    sources = [p for p in path.rglob("*.py") if "__pycache__" not in p.parts]
+    return bool(sources) and all(is_excluded(p, config) for p in sources)
+
+
 def collect(config: Config) -> list[Path]:
     return [
         path for path in sorted(config.package_dir.rglob("*.py"))
-        if "__pycache__" not in path.parts
-        and not any(fnmatch.fnmatch(path.relative_to(config.package_dir).as_posix(), pattern)
-                    for pattern in config.exclude)
+        if "__pycache__" not in path.parts and not is_excluded(path, config)
     ]
 
 
