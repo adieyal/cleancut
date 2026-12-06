@@ -1,0 +1,5 @@
+repos:
+  - repo: https://github.com/adieyal/cleancut
+    rev: v{{version}}
+    hooks:
+      - id: cleancut

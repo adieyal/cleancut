@@ -1,0 +1,6 @@
+- id: cleancut
+  name: Check clean architecture
+  entry: cleancut check
+  language: python
+  pass_filenames: false
+  always_run: true

@@ -1,0 +1,36 @@
+[build-system]
+requires = ["hatchling>=1.24"]
+build-backend = "hatchling.build"
+
+[project]
+name = "cleancut"
+dynamic = ["version"]
+description = "A prescriptive clean-architecture standard for Python services, and the checker that enforces it"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.11"
+dependencies = []
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Topic :: Software Development :: Quality Assurance",
+]
+
+[project.scripts]
+cleancut = "cleancut.cli:main"
+
+[project.urls]
+Repository = "https://github.com/adieyal/cleancut"
+
+[dependency-groups]
+dev = ["pytest>=8", "injector>=0.21"]
+
+[tool.hatch.version]
+path = "src/cleancut/__init__.py"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "--basetemp=.pytest-tmp"
+
+[tool.ruff]
+line-length = 110
