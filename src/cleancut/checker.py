@@ -10,12 +10,18 @@ from __future__ import annotations
 
 import ast
 import fnmatch
+import io
 import re
 import sys
+import tokenize
 import tomllib
 from collections.abc import Iterator
 from dataclasses import dataclass, field
+from functools import cached_property
 from pathlib import Path
+
+from . import rules
+from .bindings import Reads
 
 OUTER_KINDS = ("delivery", "persistence", "integrations", "platform", "composition", "shared")
 APPLICATION_ROLES = frozenset({"application", "ports", "dtos", "errors", "use_cases"})
@@ -78,6 +84,23 @@ class Finding:
     line: int
     rule: str
     message: str
+    symbol: str = field(default="", compare=False)
+    syntax: str = field(default="", compare=False)
+    statement: tuple[int, int] | None = field(default=None, compare=False)
+
+
+DEFINITIONS = (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)
+
+
+def offending_syntax(node: ast.AST) -> str:
+    """Ignore positions and unrelated changes to a branch or definition's body."""
+    if isinstance(node, (ast.If, ast.While, ast.IfExp)):
+        return f"{type(node).__name__} {ast.unparse(node.test)}"
+    if isinstance(node, DEFINITIONS):
+        return node.name
+    if isinstance(node, ast.ExceptHandler):
+        return ast.unparse(node.type) if node.type else "except"
+    return ast.unparse(node)
 
 
 @dataclass
@@ -89,15 +112,31 @@ class SourceFile:
     lines: list[str]
     findings: list[Finding] = field(default_factory=list)
 
+    @cached_property
+    def parents(self) -> dict[ast.AST, ast.AST]:
+        return {child: parent for parent in ast.walk(self.tree) for child in ast.iter_child_nodes(parent)}
+
     def report(self, node: ast.AST | int, rule: str, message: str) -> None:
-        line = node if isinstance(node, int) else getattr(node, "lineno", 1)
-        self.findings.append(Finding(self.path, line, rule, message))
+        if isinstance(node, int):
+            self.findings.append(Finding(self.path, node, rule, message))
+            return
+        names = []
+        statement = None
+        current = node
+        while current is not self.tree:
+            if statement is None and isinstance(current, (ast.stmt, ast.ExceptHandler)):
+                statement = (current.lineno, current.col_offset)
+            if isinstance(current, DEFINITIONS):
+                names.append(current.name)
+            current = self.parents[current]
+        self.findings.append(Finding(self.path, node.lineno, rule, message, ".".join(reversed(names)),
+                                     offending_syntax(node), statement))
 
 
 def load_config(path: Path) -> Config:
     data = tomllib.loads(path.read_text(encoding="utf-8"))
     section = data.get("tool", {}).get("clean-architecture")
-    if not section or "package" not in section:
+    if not isinstance(section, dict) or not isinstance(section.get("package"), str) or not section["package"]:
         raise SystemExit(f"{path}: add [tool.clean-architecture] with at least `package = \"...\"`")
     packages = {kind: [kind] for kind in OUTER_KINDS}
     packages.update({kind: list(names) for kind, names in section.get("packages", {}).items()})
@@ -469,6 +508,10 @@ def check_facade(source: SourceFile) -> None:
                 check_signature(source, method, f"facade {cls.name}")
             for inner in ast.walk(method):
                 loop = isinstance(inner, (ast.For, ast.AsyncFor)) and not delegating_loop(inner)
+                if isinstance(inner, ast.comprehension):
+                    for condition in inner.ifs:
+                        source.report(condition, "CA015", f"{cls.name}.{method.name}: move this "
+                                      "comprehension filter into a use case")
                 if isinstance(inner, BRANCHING) or loop:
                     source.report(inner, "CA015", f"{cls.name}.{method.name}: a facade only "
                                   "delegates; move this into a use case")
@@ -541,27 +584,26 @@ def names_in(path: Path | None) -> set[str]:
     return names
 
 
-def check_nondeterminism(source: SourceFile) -> None:
-    for node in ast.walk(source.tree):
-        if not isinstance(node, ast.Call):
-            continue
-        owner, name = call_name(node)
-        clock = (owner in {"datetime", "date"} and name in {"now", "utcnow", "today"}) or (
-            owner == "time" and name in {"time", "time_ns"})
-        ids = name in {"uuid1", "uuid4"} or owner in {"random", "secrets"}
-        if clock or ids:
-            source.report(node, "CA018", f"{owner + '.' if owner else ''}{name}(): take time and ids "
-                          "from a Clock or id port, or as arguments")
+COMPLEX = (ast.Try, ast.TryStar, ast.Match, ast.With, ast.AsyncWith, ast.While, ast.For, ast.AsyncFor)
 
 
-def check_config_reads(source: SourceFile) -> None:
-    for node in ast.walk(source.tree):
-        environ = isinstance(node, ast.Attribute) and node.attr == "environ" and isinstance(
-            node.value, ast.Name) and node.value.id == "os"
-        getenv = isinstance(node, ast.Call) and call_name(node)[1] == "getenv"
-        if environ or getenv:
-            source.report(node, "CA019", "take configuration as constructor arguments; composition "
-                          "reads it")
+def swallows_exception(body: list[ast.stmt], falls_through: bool = True) -> bool:
+    """Follow straight-line code and both arms of an if. Leave complex exits to review."""
+    for statement in reversed(body):
+        if isinstance(statement, ast.Raise):
+            falls_through = False
+        elif isinstance(statement, (ast.Return, ast.Break, ast.Continue)):
+            falls_through = True
+        elif isinstance(statement, ast.If):
+            if isinstance(statement.test, ast.Constant):
+                branch = statement.body if statement.test.value else statement.orelse
+                falls_through = swallows_exception(branch, falls_through)
+            else:
+                falls_through = (swallows_exception(statement.body, falls_through)
+                                 or swallows_exception(statement.orelse, falls_through))
+        elif isinstance(statement, COMPLEX) and any(isinstance(n, ast.Raise) for n in ast.walk(statement)):
+            falls_through = False
+    return falls_through
 
 
 def check_broad_except(source: SourceFile) -> None:
@@ -572,7 +614,7 @@ def check_broad_except(source: SourceFile) -> None:
         names = caught.elts if isinstance(caught, ast.Tuple) else [caught] if caught else []
         broad = caught is None or any(
             isinstance(n, ast.Name) and n.id in {"Exception", "BaseException"} for n in names)
-        if broad and not any(isinstance(inner, ast.Raise) for inner in ast.walk(node)):
+        if broad and swallows_exception(node.body):
             source.report(node, "CA020", "a broad except must re-raise; catch the exception you expect")
 
 
@@ -631,10 +673,16 @@ def check_shapes(source: SourceFile, module_files: dict[str, dict[str, Path]]) -
             role_checks[place.role](source)
         elif place.role == "root":
             check_root(source, module_files.get(place.module or "", {}))
-    if place.kind in {"module", "persistence", "shared"}:
-        check_nondeterminism(source)
     if place.kind in {"module", "persistence", "integrations", "shared"}:
-        check_config_reads(source)
+        reads = Reads()
+        reads.visit(source.tree)
+        if place.kind != "integrations":
+            for call in reads.clocks:
+                source.report(call, "CA018", f"{ast.unparse(call.func)}(): take time and ids "
+                              "from a Clock or id port, or as arguments")
+        for read in reads.config:
+            source.report(read, "CA019", "take configuration as constructor arguments; composition "
+                          "reads it")
     if place.kind in {"module", "composition"}:
         check_broad_except(source)
     if place.kind == "composition":
@@ -645,22 +693,61 @@ def check_shapes(source: SourceFile, module_files: dict[str, dict[str, Path]]) -
 # --- Driver ----------------------------------------------------------------------------------
 
 
-def suppressed(source: SourceFile, finding: Finding) -> bool:
-    for number in (finding.line, finding.line - 1):
-        if not 1 <= number <= len(source.lines):
+@dataclass
+class Scan:
+    checked: list[Path]
+    excluded: list[Path]
+    findings: list[Finding] = field(default_factory=list)
+    suppressions: int = 0
+    suppressed_findings: int = 0
+
+
+def apply_suppressions(source: SourceFile, scan: Scan) -> None:
+    text = "\n".join(source.lines)
+    if "arch:" not in text:
+        scan.findings.extend(source.findings)
+        return
+    statements = [n for n in ast.walk(source.tree) if isinstance(n, (ast.stmt, ast.ExceptHandler))]
+    remaining = source.findings
+    errors: list[Finding] = []
+    tokens = list(tokenize.generate_tokens(io.StringIO(text).readline))
+    separated = {t.start[0] for t in tokens if t.type == tokenize.OP and t.string == ";"}
+    for token in tokens:
+        if token.type != tokenize.COMMENT or not (match := SUPPRESSION.search(token.string)):
             continue
-        match = SUPPRESSION.search(source.lines[number - 1])
-        body = match and SUPPRESSION_BODY.match(match.group("body").strip())
-        if body and finding.rule in re.split(r"\s*,\s*", body.group("ids")):
-            return True
-    return False
-
-
-def bad_suppressions(source: SourceFile) -> Iterator[Finding]:
-    for number, text in enumerate(source.lines, 1):
-        match = SUPPRESSION.search(text)
-        if match and not SUPPRESSION_BODY.match(match.group("body").strip()):
-            yield Finding(source.path, number, "CA000", "write suppressions as `# arch: CA012 - reason`")
+        number, column = token.start
+        body = SUPPRESSION_BODY.match(match.group("body").strip())
+        if not body:
+            errors.append(Finding(source.path, number, "CA000",
+                                  "write suppressions as `# arch: CA012 - reason`"))
+            continue
+        inline = bool(token.line[:column].strip())
+        target = number if inline else number + 1
+        starts = [(n.lineno, n.col_offset) for n in statements if n.lineno == target]
+        if inline and not starts:
+            starts = [(n.lineno, n.col_offset) for n in statements if n.end_lineno == target]
+        anchor = (max if inline else min)(starts, default=None)
+        before = len(remaining)
+        for rule in re.split(r"\s*,\s*", body.group("ids")):
+            if rule not in rules.rule_ids():
+                errors.append(Finding(source.path, number, "CA000", f"unknown suppression {rule}"))
+                continue
+            kept = []
+            for finding in remaining:
+                # A one-line handler and its suite can share a diagnostic line.
+                bound = (finding.statement is not None and finding.statement == anchor) or (
+                    finding.line == target and (not finding.statement or target not in separated)
+                )
+                if finding.rule != rule or not bound:
+                    kept.append(finding)
+            if len(kept) == len(remaining):
+                errors.append(Finding(source.path, number, "CA000", f"unused suppression {rule}"))
+            remaining = kept
+        if len(remaining) < before:
+            scan.suppressions += 1
+            scan.suppressed_findings += before - len(remaining)
+    scan.findings.extend(remaining)
+    scan.findings.extend(errors)
 
 
 def is_excluded(path: Path, config: Config) -> bool:
@@ -674,17 +761,26 @@ def is_excluded(path: Path, config: Config) -> bool:
     return bool(sources) and all(is_excluded(p, config) for p in sources)
 
 
+def sources(config: Config) -> Iterator[Path]:
+    for path in sorted(config.package_dir.rglob("*.py")):
+        if "__pycache__" not in path.parts and path.is_file():
+            yield path
+
+
 def collect(config: Config) -> list[Path]:
-    return [
-        path for path in sorted(config.package_dir.rglob("*.py"))
-        if "__pycache__" not in path.parts and not is_excluded(path, config)
-    ]
+    return [path for path in sources(config) if not is_excluded(path, config)]
 
 
-def check(config: Config) -> list[Finding]:
+def scan(config: Config) -> Scan:
     if not config.package_dir.is_dir():
         raise SystemExit(f"{config.package_dir}: package not found; set `source` and `package`")
-    paths = collect(config)
+    result = Scan([], [])
+    for path in sources(config):
+        group = result.excluded if is_excluded(path, config) else result.checked
+        group.append(path)
+    paths = result.checked
+    if not paths:
+        return result
     parts = {path: module_parts(path, config) for path in paths}
     names = {path: ".".join((config.package, *parts[path])) for path in paths}
     known = set(names.values())
@@ -696,7 +792,7 @@ def check(config: Config) -> list[Finding]:
             files[".".join(parts[path][2:]) or "__init__"] = path
             if place.role == "ports":
                 files["ports"] = path
-    findings = list(check_module_layout(config, paths))
+    result.findings.extend(check_module_layout(config, paths))
     for path in paths:
         text = path.read_text(encoding="utf-8")
         source = SourceFile(path, names[path], classify(parts[path], config),
@@ -707,22 +803,19 @@ def check(config: Config) -> list[Finding]:
             else:
                 check_external_import(source, node, target, config)
         check_shapes(source, module_files)
-        findings.extend(f for f in source.findings if not suppressed(source, f))
-        findings.extend(bad_suppressions(source))
-    return findings
+        apply_suppressions(source, result)
+    return result
 
 
-def run(config_path: Path) -> int:
-    """Check the project configured at config_path, print findings to stderr, return an exit code."""
-    config = load_config(config_path)
-    findings = sorted(set(check(config)), key=lambda f: (str(f.path), f.line, f.rule))
-    for finding in findings:
-        try:
-            shown = finding.path.relative_to(config.root)
-        except ValueError:
-            shown = finding.path
-        print(f"{shown}:{finding.line}: {finding.rule} {finding.message}", file=sys.stderr)
-    if findings:
-        print(f"{len(findings)} architecture finding(s). Explain one with `cleancut explain CA0nn`.",
-              file=sys.stderr)
-    return 1 if findings else 0
+def check(config: Config) -> list[Finding]:
+    result = scan(config)
+    if not result.checked:
+        raise SystemExit(f"{config.package_dir}: 0 checked, {len(result.excluded)} excluded")
+    return result.findings
+
+
+def run(config_path: Path, *, report: bool = False, json_output: bool = False,
+        baseline: Path | None = None) -> int:
+    from .reporting import run_check
+
+    return run_check(config_path, report=report, json_output=json_output, baseline=baseline)
