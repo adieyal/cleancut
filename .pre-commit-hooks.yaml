@@ -4,3 +4,25 @@
   language: python
   pass_filenames: false
   always_run: true
+- id: adr-check
+  name: Check that ADR numbers are unique and their status is known
+  entry: cleancut adr-check
+  language: python
+  pass_filenames: false
+  always_run: true
+  stages: [pre-commit, pre-push]
+- id: adr-required
+  name: Check that a contract change has an ADR
+  entry: cleancut adr-required
+  language: python
+  pass_filenames: false
+  always_run: true
+  verbose: true
+  stages: [pre-push]
+- id: ratchet
+  name: Check that the numbers in the limits file have not risen
+  entry: cleancut ratchet
+  language: python
+  pass_filenames: false
+  always_run: true
+  stages: [pre-commit]

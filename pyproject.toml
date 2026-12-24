@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "cleancut"
 dynamic = ["version"]
-description = "A prescriptive clean-architecture standard for Python services, and the checker that enforces it"
+description = "A prescriptive clean-architecture standard for Python services, the checker that enforces it, and repository checks for ADRs and numbers that may only fall"
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
