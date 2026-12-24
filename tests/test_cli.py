@@ -22,8 +22,8 @@ def test_init_creates_a_project_whose_own_tests_pass(tmp_path):
     assert (root / ".pre-commit-config.yaml").read_text().count(f"rev: v{__version__}") == 1
     assert (root / "src/shop/modules/reservations/facade.py").is_file()
     tests = subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", "tests"], cwd=root,
-                           env={"PYTHONPATH": str(root / "src")}, capture_output=True, text=True)
+                           env={"PYTHONPATH": str(root / "src")}, capture_output=True, text=True, check=False)
     assert tests.returncode == 0, tests.stderr
     cli = subprocess.run([sys.executable, "-m", "shop.delivery.cli", "5", "6"], cwd=root,
-                         env={"PYTHONPATH": str(root / "src")}, capture_output=True, text=True)
+                         env={"PYTHONPATH": str(root / "src")}, capture_output=True, text=True, check=False)
     assert cli.returncode == 1 and "not_enough_stock" in cli.stderr

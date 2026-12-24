@@ -12,4 +12,5 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
+      - run: uv run --python ${{ matrix.python }} ruff check .
       - run: uv run --python ${{ matrix.python }} pytest -q

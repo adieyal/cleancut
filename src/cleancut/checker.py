@@ -446,9 +446,9 @@ def check_use_cases(source: SourceFile) -> None:
 
 def check_application_file(source: SourceFile) -> None:
     for node in source.tree.body:
-        if isinstance(node, ast.ClassDef) and is_public(node.name):
-            if {m.name for m in methods(node)} & {"execute", "__call__"}:
-                source.report(node, "CA014", f"{node.name} is a workflow: move it to use_cases")
+        if (isinstance(node, ast.ClassDef) and is_public(node.name)
+                and {m.name for m in methods(node)} & {"execute", "__call__"}):
+            source.report(node, "CA014", f"{node.name} is a workflow: move it to use_cases")
 
 
 def delegating_loop(node: ast.AST) -> bool:

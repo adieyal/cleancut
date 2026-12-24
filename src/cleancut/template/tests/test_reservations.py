@@ -52,7 +52,7 @@ class DomainTests(unittest.TestCase):
 
 class ReserveTests(unittest.TestCase):
     def test_reads_and_saves_inside_one_unit_of_work(self):
-        facade, stock, log = reservations()
+        facade, _, log = reservations()
         result = facade.reserve(units=2)
         self.assertEqual((result.reserved, result.remaining), (2, 3))
         self.assertEqual(log, ["begin", "read", "save 3", "commit"])
