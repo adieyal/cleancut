@@ -1,6 +1,7 @@
 import subprocess
 import sys
 
+from cleancut import __version__
 from cleancut.cli import main
 
 
@@ -18,7 +19,7 @@ def test_explain_rejects_an_unknown_rule(capsys):
 def test_init_creates_a_project_whose_own_tests_pass(tmp_path):
     root = tmp_path / "shop"
     assert main(["init", str(root), "--package", "shop"]) == 0
-    assert (root / ".pre-commit-config.yaml").read_text().count("rev: v0.1.0") == 1
+    assert (root / ".pre-commit-config.yaml").read_text().count(f"rev: v{__version__}") == 1
     assert (root / "src/shop/modules/reservations/facade.py").is_file()
     tests = subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", "tests"], cwd=root,
                            env={"PYTHONPATH": str(root / "src")}, capture_output=True, text=True)

@@ -1,14 +1,15 @@
-"""cleancut check | explain CA0nn | standard | init DIR --package NAME"""
+"""cleancut check | explain CA0nn | standard | init DIR --package NAME | adr-check | adr-required | ratchet"""
 
 import argparse
 import keyword
+import os
 import re
 import shutil
 import sys
 from importlib.resources import as_file, files
 from pathlib import Path
 
-from . import __version__, checker, rules
+from . import __version__, adr, checker, ratchet, repository, rules
 
 RENAMED = {"gitignore": ".gitignore", "pre-commit-config.yaml": ".pre-commit-config.yaml"}
 
@@ -36,6 +37,30 @@ def init(destination: Path, package: str) -> None:
             raise
 
 
+def report(problems: list[str]) -> int:
+    for problem in problems:
+        print(problem, file=sys.stderr)
+    return 1 if problems else 0
+
+
+def check_repository(args: argparse.Namespace) -> int:
+    """Run one of the checks that cleancut.toml configures, on the repository of the working directory."""
+    here = repository.Repository.containing(Path.cwd())
+    config = repository.settings(here)
+    base = repository.chosen_base(args.base, config)
+    match args.command:
+        case "adr-check":
+            asked = args.base is not None or repository.BASE_VARIABLE in os.environ or "base" in config
+            return report(adr.check(here, config, base, base_required=asked))
+        case "adr-required":
+            passed, missing = adr.required(here, config, base)
+            for line in passed:
+                print(line)
+            return report(missing)
+        case _:
+            return report(ratchet.check(here, config, base, init=args.init, lower=args.lower))
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="cleancut", description="Clean-architecture standard and checker")
     parser.add_argument("--version", action="version", version=__version__)
@@ -48,6 +73,15 @@ def main(argv: list[str] | None = None) -> int:
     start = commands.add_parser("init", help="create a new project from the starter")
     start.add_argument("destination", type=Path)
     start.add_argument("--package", required=True)
+    for name, about in (("adr-check", "check that ADR numbers are unique and their status is known"),
+                        ("adr-required", "check that a branch changing a contract also changes an ADR"),
+                        ("ratchet", "check that the numbers in the limits file have not risen")):
+        command = commands.add_parser(name, help=about)
+        command.add_argument("--base", metavar="COMMIT", help="what to compare with (default: origin/main)")
+        if name == "ratchet":
+            writing = command.add_mutually_exclusive_group()
+            writing.add_argument("--init", action="store_true", help="record numbers for new measures")
+            writing.add_argument("--lower", action="store_true", help="record the numbers that fell")
     args = parser.parse_args(argv)
     match args.command:
         case "check":
@@ -63,6 +97,12 @@ def main(argv: list[str] | None = None) -> int:
         case "init":
             init(args.destination, args.package)
             print(f"Created {args.destination}. Next: see its README.")
+        case _:
+            try:
+                return check_repository(args)
+            except repository.CannotRun as error:
+                print(f"cleancut {args.command}: {error}", file=sys.stderr)
+                return 2
     return 0
 
 

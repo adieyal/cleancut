@@ -6,10 +6,12 @@ The standard places every file: business modules with one public surface, a faca
 
 The checker uses only the standard library and finds modules on its own. It needs Python 3.11 or later.
 
+cleancut also ships three [repository checks](#repository-checks) that work in a project of any language or layout. Each is a hook of its own, so you can use one without adopting the standard.
+
 ## New project
 
 ```sh
-uv tool install git+https://github.com/adieyal/cleancut@v0.1.0
+uv tool install git+https://github.com/adieyal/cleancut@v0.2.0
 cleancut init my-service --package my_service
 ```
 
@@ -42,7 +44,7 @@ The starter is a small working service, with tests for each layer and a pre-comm
    ```yaml
    repos:
      - repo: https://github.com/adieyal/cleancut
-       rev: v0.1.0
+       rev: v0.2.0
        hooks:
          - id: cleancut
    ```
@@ -57,6 +59,71 @@ The starter is a small working service, with tests for each layer and a pre-comm
    3. Fix the remaining findings one rule at a time.
 
    A change in behaviour goes in its own pull request.
+
+## Repository checks
+
+| Hook | Fails when |
+| --- | --- |
+| `adr-check` | An ADR has no number, shares one with another ADR here or on the base branch, or has no known `status`. |
+| `adr-required` | A branch changes a contract, such as permissions or dependencies, without an ADR. |
+| `ratchet` | A number you want to bring down has risen, such as lint suppressions or type errors. |
+
+An ADR is a file named `NNNN-short-title.md` directly in any `docs/adr/` folder. It starts with front matter that has a `status`: `proposed`, `accepted`, `rejected` or `superseded by NNNN`.
+
+```yaml
+default_install_hook_types: [pre-commit, pre-push]   # adr-required runs before a push
+repos:
+  - repo: https://github.com/adieyal/cleancut
+    rev: v0.2.0
+    hooks:
+      - id: adr-check
+      - id: adr-required
+      - id: ratchet
+```
+
+Run them in CI too, because a clone without the hooks checks nothing: `pre-commit run --all-files`, then the same with `--hook-stage pre-push`.
+
+**Settings** live in `cleancut.toml` at the root of the repository. A setting that no check knows is an error. `adr-check` needs no settings.
+
+```toml
+base = "origin/main"                     # what a branch is compared with; this is the default
+
+[[adr.contracts]]
+label = "dependencies"
+paths = ["pyproject.toml", "*/pyproject.toml"]   # `*` also matches `/`
+
+[[adr.contracts]]
+label = "public API"
+paths = ["clients/*"]
+adr = "docs/adr"                         # only an ADR in this folder counts; leave it out to accept any
+
+[adr.duplicates]                         # numbers shared before you adopted the check
+"docs/adr/0013" = ["0013-one.md", "0013-other.md"]
+
+[ratchet]
+limits = "ratchet.json"
+
+[ratchet.measures.long_files]
+builtin = "file-lines"                   # Python, TypeScript and JavaScript, without tests
+over = 800
+step = 50                                # round limits up, so that small edits leave them alone
+
+[ratchet.measures.suppressions]
+builtin = "suppressions"                 # noqa, type: ignore, @ts-ignore, eslint-disable, arch: and so on
+
+[ratchet.measures.type_errors]
+command = ["uv", "run", "pyright", "--outputjson"]
+read = "summary.errorCount"              # where the number is in the JSON it prints
+exits = [0, 1]                           # pyright exits with 1 when it finds errors
+```
+
+**`adr-required`** compares the working tree with the merge base. A commit trailer `ADR: <path or reason>` also passes, and the hook prints it so that a reviewer sees it. Changing `cleancut.toml` itself always counts as a contract change.
+
+**`ratchet`** keeps its limits in one JSON file. Run `cleancut ratchet --init` to record today's numbers, and `--lower` after one falls. To raise a limit, write `{"limit": 59, "adr": "docs/adr/0009-why.md"}`. Each ADR allows one raise. Set `may-rise = false` on a measure to refuse even that. A `command` prints a whole number as JSON, or an object of names and numbers, so a project can add measures of its own.
+
+The base is `--base`, else `$CLEANCUT_BASE`, else `base` in `cleancut.toml`. Exit status 1 means there are findings. Status 2 means the check could not run, for example because the base commit is missing. CI needs enough history to find the merge base.
+
+The checks catch mistakes, not evasion: a trailer can hold an empty excuse, and anyone who can merge can change the settings.
 
 ## Extending it per project
 
