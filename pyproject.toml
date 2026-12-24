@@ -23,7 +23,7 @@ cleancut = "cleancut.cli:main"
 Repository = "https://github.com/adieyal/cleancut"
 
 [dependency-groups]
-dev = ["pytest>=8", "injector>=0.21"]
+dev = ["pytest>=8", "injector>=0.21", "ruff==0.17.2"]
 
 [tool.hatch.version]
 path = "src/cleancut/__init__.py"

@@ -133,6 +133,10 @@ A project may tighten the standard, never loosen it. Allow lists and excludes ar
 
 Each finding prints as `path:line: CAnnn message`. Suppress one on its line, or the line before, with `# arch: CA020 - why, and who finds out`. A suppression without a rule id and a reason is itself a finding. The checker reads declarations, not behaviour, so a clean run does not prove compliance. The agent skill [`python-clean-architecture`](https://github.com/adieyal/llm-skills/tree/main/skills/python-clean-architecture) has the audit checklist for that.
 
+## Working on cleancut
+
+`uv tool install pre-commit && pre-commit install`, once per clone. A commit then waits for `ruff`; run the tests with `uv run pytest`.
+
 ## Versioning
 
 A release tag pins both the rules and the checker. A minor version may add rules; read the changelog in the release notes before bumping `rev`.
