@@ -134,6 +134,32 @@ def test_a_measure_that_may_not_rise_refuses_even_an_adr(project):
     assert "imports: a -> c may not rise" in project.run("ratchet")[2]
 
 
+@pytest.fixture
+def allowance(project):
+    """The project with a measure that allows 10 of anything, and one name held to 5."""
+    project.write("cleancut.toml", CONFIG + "default = 10\n")
+    limit(project, "imports", "a -> b", 5)
+    project.write("imports.json", '{"a -> b": 5}')
+    project.commit()
+    project.git("branch", "-f", "main")
+    return project
+
+
+def test_removing_a_limit_below_the_default_is_a_raise(allowance):
+    allowance.write("imports.json", '{"a -> b": 9}')
+    changed = limits(allowance)
+    del changed["imports"]["a -> b"]
+    allowance.write("tools/ratchet.json", json.dumps(changed))
+    assert "imports: a -> b may not rise" in allowance.run("ratchet")[2]
+
+
+@pytest.mark.parametrize("left", ['{"a -> b": 0}', "{}"])
+def test_lower_keeps_a_limit_below_the_default_at_zero(allowance, left):
+    allowance.write("imports.json", left)
+    assert allowance.run("ratchet", "--lower") == (0, "", "")
+    assert limits(allowance)["imports"] == {"a -> b": 0}
+
+
 def test_a_measure_added_or_dropped_later_is_noticed(project):
     project.write("cleancut.toml", CONFIG.replace("measures.errors", "measures.mistakes"))
     found = project.run("ratchet")[2]
@@ -142,11 +168,12 @@ def test_a_measure_added_or_dropped_later_is_noticed(project):
 
 def test_suppressions_count_comments_and_ignored_rules_outside_tests(project):
     project.write("pyproject.toml",
-                  '[tool.ruff.lint.per-file-ignores]\n"x.py" = ["E1", "E2"]\n"tests/**" = ["E3"]\n')
+                  '[tool.ruff.lint.per-file-ignores]\n"x.py" = ["E1", "E2"]\n"tests/**" = ["E3"]\n'
+                  '"**/test_*.py" = ["E4"]\n"src/latest.py" = ["E5"]\n')
     project.write("b.ts", "// @ts-" + "expect-error\nf();\n")
     project.write("c.py", "z = 1  # type: " + "ignore[assignment]\n")
     project.git("add", "-A")
-    assert "suppressions: total is 5" in project.run("ratchet")[2]
+    assert "suppressions: total is 6" in project.run("ratchet")[2]
 
 
 @pytest.mark.parametrize("script, problem", [

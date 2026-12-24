@@ -135,11 +135,16 @@ def measure(name: str, table: object) -> Measure:
 # --- measuring --------------------------------------------------------------------------------
 
 
+def is_test(path: str) -> bool:
+    """A test's path, or a pattern that matches only tests."""
+    pure = PurePosixPath(path)
+    return (bool(TEST_DIRECTORIES.intersection(pure.parts)) or pure.name.startswith("test_")
+            or ".test." in pure.name or ".spec." in pure.name)
+
+
 def is_source(path: str) -> bool:
     """Code that ships or runs, not a test."""
-    pure = PurePosixPath(path)
-    return (pure.suffix in CODE and not TEST_DIRECTORIES.intersection(pure.parts)
-            and not pure.name.startswith("test_") and ".test." not in pure.name and ".spec." not in pure.name)
+    return PurePosixPath(path).suffix in CODE and not is_test(path)
 
 
 def sources(repository: Repository, exclude: tuple[str, ...]) -> Iterator[str]:
@@ -165,7 +170,7 @@ def suppressions(repository: Repository, asked: Measure) -> Numbers:
         except tomllib.TOMLDecodeError as error:
             raise CannotRun(f"{path}: {error}") from error
         ignored += sum(len(rules) for files, rules in lint.get("per-file-ignores", {}).items()
-                       if "test" not in files)
+                       if not is_test(files))
     return {TOTAL: comments + ignored}
 
 
@@ -243,8 +248,9 @@ def raised(limits: Limits, before: Limits, measures: Mapping[str, Measure],
     for name, asked in measures.items():
         if name not in before:
             continue
-        for key, entry in limits.get(name, {}).items():
-            old = before[name].get(key, Entry(asked.default))
+        entries, default = limits.get(name, {}), Entry(asked.default)
+        for key in sorted(entries.keys() | before[name].keys()):
+            entry, old = entries.get(key, default), before[name].get(key, default)
             if entry.limit <= old.limit:
                 continue
             if not asked.may_rise:
@@ -258,10 +264,12 @@ def raised(limits: Limits, before: Limits, measures: Mapping[str, Measure],
 
 
 def lowered(limits: Limits, numbers: Mapping[str, Numbers], measures: Mapping[str, Measure]) -> Limits:
-    """The limits with every number that fell recorded. Nothing is raised or added."""
-    return {name: {key: Entry(min(entry.limit, measures[name].limit_for(numbers[name][key])), entry.adr)
-                   if name in measures else entry
-                   for key, entry in entries.items() if name not in measures or numbers[name].get(key, 0)}
+    """The limits with every number that fell recorded. Nothing is raised or added. An entry that reached
+    zero goes, unless the default that would replace it is higher."""
+    return {name: {key: Entry(min(entry.limit, measures[name].limit_for(numbers[name].get(key, 0))), entry.adr)
+                   for key, entry in entries.items()
+                   if numbers[name].get(key, 0) or entry.limit < measures[name].default}
+            if name in measures else entries
             for name, entries in limits.items()}
 
 
