@@ -131,7 +131,23 @@ A project may tighten the standard, never loosen it. Allow lists and excludes ar
 
 ## Findings
 
-Each finding prints as `path:line: CAnnn message`. Suppress one on its line, or the line before, with `# arch: CA020 - why, and who finds out`. A suppression without a rule id and a reason is itself a finding. The checker reads declarations, not behaviour, so a clean run does not prove compliance. The agent skill [`python-clean-architecture`](https://github.com/adieyal/llm-skills/tree/main/skills/python-clean-architecture) has the audit checklist for that.
+Run `cleancut check` from the project root. A clean run is silent. Each finding on stderr starts with `path:line: CAnnn message` and includes the layer and a command such as `cleancut explain CA018`. Exit status 1 means architecture findings. Status 2 means the check could not run, including a missing package or zero Python files left to check.
+
+For one statement, put `# arch: CA020 - why, and who finds out` inline or on its own line immediately above it. Unknown or unused rule IDs and missing reasons produce CA000. A single comment may cover two findings from one import statement.
+
+### Coverage and excluded code
+
+```sh
+cleancut check --report
+cleancut check --config service/pyproject.toml --json
+cleancut check --baseline ../base/pyproject.toml --json
+```
+
+`--report` prints the checker version, Git HEAD when available, config, source root, package and counts on stdout. HEAD identifies the containing checkout. The checker reads files on disk, including local edits. `--json` emits one object on stdout including `checked`, `excluded`, package-relative `excluded_paths`, effective `suppressions`, raw `suppressed_findings` and deduplicated `findings`. Check `error` for an incomplete run.
+
+Point `--baseline` at a second snapshot's config for the same package. Both source trees must be readable. cleancut lifts exclusions on both sides and compares findings on paths excluded in either snapshot. The advisory lists newly excluded files and added and removed findings, plus a count of existing findings. It matches by package-relative path, enclosing symbol, rule, offending syntax and diagnostic, preserving repeated occurrences. Adding a second `if` to a legacy facade appears even if line numbers shift. Changes to exports and moves can appear on both sides and need review. Advisory findings leave the configured check's exit status unchanged. An unreadable comparison fails with status 2.
+
+Clock and configuration checks follow explicit imports and common local bindings. Broad-handler checks follow straight-line code and `if` branches. Review dynamic bindings, complex control flow and transformations such as clamping a value before delegation separately. The [agent skill](https://github.com/adieyal/llm-skills/tree/main/skills/python-clean-architecture) has the audit checklist.
 
 ## Working on cleancut
 

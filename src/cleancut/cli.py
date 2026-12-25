@@ -67,6 +67,11 @@ def main(argv: list[str] | None = None) -> int:
     commands = parser.add_subparsers(dest="command", required=True)
     check = commands.add_parser("check", help="check the project configured in pyproject.toml")
     check.add_argument("--config", type=Path, default=Path("pyproject.toml"))
+    output = check.add_mutually_exclusive_group()
+    output.add_argument("--report", action="store_true", help="show scope and coverage on stdout")
+    output.add_argument("--json", action="store_true", help="write one JSON report to stdout")
+    check.add_argument("--baseline", type=Path, metavar="CONFIG",
+                       help="compare excluded code with another snapshot's config (advisory)")
     explain = commands.add_parser("explain", help="show one rule of the standard")
     explain.add_argument("rule")
     commands.add_parser("standard", help="print the whole standard")
@@ -85,7 +90,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     match args.command:
         case "check":
-            return checker.run(args.config)
+            return checker.run(args.config, report=args.report, json_output=args.json,
+                               baseline=args.baseline)
         case "explain":
             text = rules.explain(args.rule)
             if text is None:

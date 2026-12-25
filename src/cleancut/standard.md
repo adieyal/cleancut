@@ -88,7 +88,7 @@ class Reservations:
 ```
 
 - One public class. Its constructor takes the module's ports as keyword arguments and builds the use cases. [CA015]
-- Each public method is one business operation that delegates to one use case. No `if`, `try`, `with`, `while`, `match` or conditional expressions. The only loop allowed re-yields a use case's stream (`async for event in ...: yield event`). [CA015], [review]
+- Each public method is one business operation that delegates to one use case. No `if`, `try`, `with`, `while`, `match` or conditional expressions. Move comprehension filters into a use case. The only loop allowed re-yields a use case's stream (`async for event in ...: yield event`). [CA015], [review]
 - Signatures are fully typed. Methods return DTOs or primitives, never entities, ORM rows or transaction handles. [CA010], [review]
 - It exposes no use case or port as a public attribute and constructs no adapter. [review]
 - In a multi-tenant system, every method takes the scope (tenant, workspace or actor) and passes it to every port call. [review]
@@ -229,8 +229,8 @@ def container(*, available: int) -> Injector:
 ## Everywhere
 
 - **Configuration** is read only in composition, delivery, platform and entry points. [CA019]
-- **A broad `except`** (bare `except`, `Exception`, `BaseException`) in a module or composition must re-raise. Catch the exception you expect. [CA020]
-- **Suppress** one finding on its line or the line before with `# arch: CA020 - why, and who finds out`. A suppression without a rule id and a reason is a finding. [CA000]
+- **A broad `except`** (bare `except`, `Exception`, `BaseException`) in a module or composition must re-raise on every path. Catch the exception you expect. [CA020]
+- **Suppress** a rule for one statement with `# arch: CA020 - why, and who finds out`. Put it inline or on its own line immediately above the statement. Each rule ID must exist and match a finding. Missing reasons and unused suppressions are findings. [CA000]
 - **Tests** sit outside the package and may import anything. Domain tests use plain values, use-case tests use fake ports, and adapter tests use the real technology. Only a module's own tests import its internals. [review]
 
 ## What keeps simple things simple
@@ -248,7 +248,7 @@ These are allowed on purpose. Don't add ceremony that the rules don't ask for.
 
 | Id | Rule |
 |---|---|
-| CA000 | A suppression names a rule and gives a reason |
+| CA000 | A suppression names an applicable rule and gives a reason |
 | CA001 | Every file sits in a known place; every package has `__init__.py` |
 | CA002 | A module root holds only `__init__.py`, `facade.py`, `domain`, `application` |
 | CA003 | Imports follow the direction of layers and packages |
