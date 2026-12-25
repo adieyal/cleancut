@@ -110,9 +110,11 @@ class Reads(ast.NodeVisitor):
 
     def visit_ListComp(self, node: ast.ListComp | ast.DictComp | ast.SetComp | ast.GeneratorExp):
         outer, enclosing = self.names, self.enclosing
-        self.names = self.enclosing = outer.copy()
-        for generator in node.generators:
-            self.visit(generator.iter)
+        self.visit(node.generators[0].iter)  # the only part that sees the names of a class body
+        self.names = self.enclosing = enclosing.copy()
+        for position, generator in enumerate(node.generators):
+            if position:
+                self.visit(generator.iter)
             self.visit(generator.target)
             for test in generator.ifs:
                 self.visit(test)

@@ -136,6 +136,18 @@ def test_local_bindings_do_not_leak(config):
     assert sorted(findings(config)) == [("CA018", 12), ("CA018", 15), ("CA019", 12)]
 
 
+def test_a_comprehension_in_a_class_does_not_see_the_class_names(config):
+    write(config, CLOCK, """\
+        import os
+        class Settings:
+            os = None
+            read = [os.getenv(name) for name in names]
+            own = [name for name in os.environ]
+            later = [value for name in names for value in os.environ]
+    """)
+    assert findings(config) == [("CA019", 4), ("CA019", 6)]
+
+
 @pytest.mark.parametrize("body,expected", [
     ("if debug: raise\npass", True),
     ("if debug: raise\nelse: return", True),
