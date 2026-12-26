@@ -26,3 +26,11 @@
   pass_filenames: false
   always_run: true
   stages: [pre-commit]
+- id: red-first
+  name: Check that each fix has a test that fails without it
+  entry: cleancut red-first
+  language: python
+  pass_filenames: false
+  always_run: true
+  verbose: true
+  stages: [pre-push]

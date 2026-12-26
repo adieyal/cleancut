@@ -57,8 +57,8 @@ def project(checkout):
     return checkout
 
 
-def limits(project) -> dict:
-    return json.loads((project.root / "tools/ratchet.json").read_text())
+def limits(project, path: str = "tools/ratchet.json") -> dict:
+    return json.loads((project.root / path).read_text())
 
 
 def limit(project, measure: str, name: str, value: object) -> None:
@@ -176,6 +176,41 @@ def test_suppressions_count_comments_and_ignored_rules_outside_tests(project):
     assert "suppressions: total is 6" in project.run("ratchet")[2]
 
 
+def test_coverage_exclusions_are_suppressions(project):
+    project.write("d.py", "if x:  # pragma: " + "no cover\n    y()\n")
+    project.write("e.ts", "/* v8 " + "ignore next */\nf();\n// node:coverage " + "disable\n")
+    project.git("add", "-A")
+    assert "suppressions: total is 4" in project.run("ratchet")[2]
+
+
+WORDS = '[ratchet.measures.names]\nbuiltin = "words"\nwords = ["Ada", "engine-1"]\nexclude = ["docs/*"]\n'
+
+
+def test_listed_words_are_counted_in_every_file_that_ships(checkout):
+    checkout.write("cleancut.toml", WORDS)
+    checkout.write("deploy/service.toml", "host = 'engine-1'\n")
+    checkout.write("adapter.py", "adapt = 'Canada, engine-12'\n")
+    checkout.write("docs/story.md", "Ada\n")
+    checkout.write("tests/test_a.py", "name = 'Ada'\n")
+    (checkout.root / "picture.bin").write_bytes(b"\xff\xfeAda")
+    checkout.commit()
+    assert checkout.run("ratchet", "--init") == (0, "", "")
+    assert limits(checkout, "ratchet.json") == {"names": {"deploy/service.toml": 1}}
+    checkout.branch()
+    checkout.write("page.html", "<p>Hello ADA, from engine-1</p>\n")
+    checkout.git("add", "-A")
+    assert "names: page.html is 2, over its limit of 0; take the listed words out" in checkout.run("ratchet")[2]
+
+
+def test_the_limits_do_not_count_the_file_names_they_record(checkout):
+    checkout.write("cleancut.toml", WORDS)
+    checkout.write("ada.py", "name = 'Ada'\n")
+    checkout.commit()
+    assert checkout.run("ratchet", "--init") == (0, "", "")
+    checkout.branch()
+    assert checkout.run("ratchet") == (0, "", "")
+
+
 @pytest.mark.parametrize("script, problem", [
     ("import sys; sys.exit(2)", "exited with 2"),
     ("print('oops')", "printed no JSON with summary.errors"),
@@ -192,6 +227,7 @@ def test_a_command_that_fails_is_not_a_zero(project, script, problem):
     ("", "needs at least one"),
     ("[ratchet.measures.a]\n", "needs `builtin` or `command`"),
     ('[ratchet.measures.a]\nbuiltin = "lines"\n', "has no builtin 'lines'"),
+    ('[ratchet.measures.a]\nbuiltin = "words"\n', "needs `words`"),
     ('[ratchet.measures.a]\nbuiltin = "file-lines"\nabove = 5\n', "unknown settings: above"),
     ('[ratchet.measures.a]\nbuiltin = "file-lines"\nstep = 0\n', "at least 1"),
     ('[ratchet.measures.a]\ncommand = ["no-such-program"]\n', "did not start"),
