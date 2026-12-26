@@ -65,6 +65,14 @@ def test_a_project_below_its_level_fails_without_any_change(project):
     assert status == 1 and "app: tests run 25% of its lines, below its level of 50%" in found
 
 
+@pytest.mark.parametrize("directory", [".", "./app", "app/"])
+def test_a_level_holds_however_its_directory_is_written(project, directory):
+    project.write("cleancut.toml", f'[coverage.levels]\n"{directory}" = 50\n')
+    project.write("app/coverage.lcov", lcov("src/a.py", {1: 1, 2: 0, 3: 0, 4: 0}))
+    status, _, found = project.run("coverage", "app/coverage.lcov")
+    assert status == 1 and "tests run 25% of its lines, below its level of 50%" in found
+
+
 def test_excluded_files_do_not_count(project):
     project.write("app/generated/b.py", "b = 1\n")
     project.write("app/coverage.lcov", lcov("src/a.py", {1: 1}) + lcov("generated/b.py", {1: 0}))

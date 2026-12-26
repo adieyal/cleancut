@@ -10,7 +10,7 @@ import fnmatch
 import re
 from collections.abc import Collection, Iterable, Iterator, Mapping
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from .repository import CONFIG, CannotRun, Repository, only_known, texts
 
@@ -103,6 +103,12 @@ def share(lines: Collection[bool]) -> int:
     return 100 * sum(lines) // len(lines)
 
 
+def inside_of(found: Mapping[str, Lines], directory: str) -> list[bool]:
+    """Whether each line of the directory's files ran. `.` is the whole repository."""
+    return [ran for path, numbers in found.items() if PurePosixPath(path).is_relative_to(directory)
+            for ran in numbers.values()]
+
+
 def ranges(numbers: Iterable[int]) -> str:
     """1, 2, 3, 7 -> `1-3, 7`."""
     spans: list[list[int]] = []
@@ -128,8 +134,7 @@ def untested_changes(found: Mapping[str, Lines], changed: Mapping[str, set[int]]
 
 def below_level(found: Mapping[str, Lines], levels: Mapping[str, int]) -> Iterator[str]:
     for directory, level in levels.items():
-        lines = [ran for path, numbers in found.items() if path.startswith(f"{directory}/")
-                 for ran in numbers.values()]
+        lines = inside_of(found, directory)
         if lines and share(lines) < level:
             yield f"{directory}: tests run {share(lines)}% of its lines, below its level of {level}%; add tests"
 
@@ -137,8 +142,7 @@ def below_level(found: Mapping[str, Lines], levels: Mapping[str, int]) -> Iterat
 def summary(found: Mapping[str, Lines], levels: Mapping[str, int]) -> Iterator[str]:
     """What each reported directory with a level has now, so that a level can follow it up."""
     for directory, level in levels.items():
-        if lines := [ran for path, numbers in found.items() if path.startswith(f"{directory}/")
-                     for ran in numbers.values()]:
+        if lines := inside_of(found, directory):
             yield f"{directory}: {share(lines)}% (level {level}%)"
 
 

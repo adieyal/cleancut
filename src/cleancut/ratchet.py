@@ -14,8 +14,9 @@ import json
 import re
 import subprocess
 import tomllib
-from collections.abc import Iterator, Mapping
+from collections.abc import Collection, Iterator, Mapping
 from dataclasses import dataclass
+from functools import partial
 from pathlib import PurePosixPath
 
 from .adr import directory_of
@@ -181,14 +182,14 @@ def suppressions(repository: Repository, asked: Measure) -> Numbers:
     return {TOTAL: comments + ignored}
 
 
-def listed_words(repository: Repository, asked: Measure) -> Numbers:
+def listed_words(repository: Repository, asked: Measure, settings: Collection[str]) -> Numbers:
     """How often each file that is not a test holds one of the words, whole and in any case. Every text file
-    counts, not only code, because settings and pages ship too. The settings that list the words do not."""
+    counts, not only code, because settings and pages ship too. cleancut's own settings, which name the words and the files, do not."""
     pattern = re.compile(rf"(?<![A-Za-z0-9])(?:{'|'.join(map(re.escape, asked.words))})(?![A-Za-z0-9])",
                          re.IGNORECASE)
     found = {}
     for path in repository.files():
-        if path == CONFIG or is_test(path) or any(fnmatch.fnmatchcase(path, each) for each in asked.exclude):
+        if path in settings or is_test(path) or any(fnmatch.fnmatchcase(path, each) for each in asked.exclude):
             continue
         try:
             found[path] = len(pattern.findall(repository.read(path)))
@@ -220,10 +221,12 @@ def commanded(repository: Repository, name: str, asked: Measure) -> Numbers:
     return numbers
 
 
-def measured(repository: Repository, measures: Mapping[str, Measure]) -> dict[str, Numbers]:
-    builtins = {"file-lines": long_files, "suppressions": suppressions, "words": listed_words}
-    return {name: builtins[asked.builtin](repository, asked) if asked.builtin
-            else commanded(repository, name, asked) for name, asked in measures.items()}
+def measured(repository: Repository, asked: Plan) -> dict[str, Numbers]:
+    settings = {CONFIG, PurePosixPath(asked.limits).as_posix()}
+    builtins = {"file-lines": long_files, "suppressions": suppressions,
+                "words": partial(listed_words, settings=settings)}
+    return {name: builtins[measure.builtin](repository, measure) if measure.builtin
+            else commanded(repository, name, measure) for name, measure in asked.measures.items()}
 
 
 # --- the rules --------------------------------------------------------------------------------
@@ -315,7 +318,7 @@ def check(repository: Repository, config: Mapping[str, object], base: str, *, in
     asked = plan(config)
     start = repository.merge_base(base)
     limits = parse(repository.read(asked.limits), asked.limits) if repository.has(asked.limits) else {}
-    numbers = measured(repository, asked.measures)
+    numbers = measured(repository, asked)
     if init:
         limits = adopted(limits, numbers, asked.measures)
     if lower:

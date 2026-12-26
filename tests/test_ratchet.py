@@ -202,6 +202,15 @@ def test_listed_words_are_counted_in_every_file_that_ships(checkout):
     assert "names: page.html is 2, over its limit of 0; take the listed words out" in checkout.run("ratchet")[2]
 
 
+def test_the_limits_do_not_count_the_file_names_they_record(checkout):
+    checkout.write("cleancut.toml", WORDS)
+    checkout.write("ada.py", "name = 'Ada'\n")
+    checkout.commit()
+    assert checkout.run("ratchet", "--init") == (0, "", "")
+    checkout.branch()
+    assert checkout.run("ratchet") == (0, "", "")
+
+
 @pytest.mark.parametrize("script, problem", [
     ("import sys; sys.exit(2)", "exited with 2"),
     ("print('oops')", "printed no JSON with summary.errors"),
