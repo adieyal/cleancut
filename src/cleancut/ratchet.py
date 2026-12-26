@@ -24,15 +24,18 @@ from .repository import CONFIG, CannotRun, Repository, only_known, texts
 CODE = frozenset({".py", ".ts", ".tsx", ".mts", ".cts", ".mjs", ".js", ".jsx", ".cjs"})
 TEST_DIRECTORIES = frozenset({"test", "tests"})
 SUPPRESSION = re.compile(r"(?:#|//|/\*)\s*(?:noqa\b|ruff:\s*noqa|(?:type|pyright|mypy):\s*ignore|arch:"
+                         r"|pragma:\s*no cover|(?:v8|c8|istanbul)\s+ignore|node:coverage\s+(?:ignore|disable)"
                          r"|eslint-disable|@ts-ignore|@ts-expect-error|@ts-nocheck)")
 LOWER = "run `cleancut ratchet --lower`"
 TOTAL = "total"  # the name of a measure's only number
 MEASURE_SETTINGS = {
     "file-lines": {"builtin", "advice", "may-rise", "exclude", "over", "step"},
     "suppressions": {"builtin", "advice", "may-rise", "exclude"},
+    "words": {"builtin", "advice", "may-rise", "exclude", "words"},
     None: {"command", "read", "exits", "default", "step", "advice", "may-rise"},
 }
-ADVICE = {"file-lines": "split the file", "suppressions": "fix what it hides"}
+ADVICE = {"file-lines": "split the file", "suppressions": "fix what it hides",
+          "words": "take the listed words out"}
 
 Numbers = Mapping[str, int]
 
@@ -66,6 +69,7 @@ class Measure:
     read: str | None = None
     exits: tuple[int, ...] = (0,)
     exclude: tuple[str, ...] = ()
+    words: tuple[str, ...] = ()
     default: int = 0
     step: int = 1
     may_rise: bool = True
@@ -101,11 +105,13 @@ def measure(name: str, table: object) -> Measure:
     where = f"[ratchet.measures.{name}]"
     builtin = table.get("builtin") if isinstance(table, Mapping) else None
     if builtin is not None and builtin not in ADVICE:
-        known = " or ".join(sorted(ADVICE))
+        known = ", ".join(sorted(ADVICE))
         raise CannotRun(f"{CONFIG}: {where} has no builtin {builtin!r}; use {known}, or `command`")
     given = only_known(table, MEASURE_SETTINGS[builtin], where)
     if builtin is None and "command" not in given:
         raise CannotRun(f"{CONFIG}: {where} needs `builtin` or `command`")
+    if builtin == "words" and not given.get("words"):
+        raise CannotRun(f"{CONFIG}: {where} needs `words`")
 
     def number(key: str, otherwise: int, least: int = 0) -> int:
         value = given.get(key, otherwise)
@@ -125,6 +131,7 @@ def measure(name: str, table: object) -> Measure:
         read=str(given["read"]) if "read" in given else None,
         exits=tuple(exits),
         exclude=texts(given.get("exclude", []), f"{where} exclude"),
+        words=texts(given.get("words", []), f"{where} words"),
         default=number("over", 800) if long_files else number("default", 0),
         step=number("step", 50 if long_files else 1, least=1),
         may_rise=bool(given.get("may-rise", True)),
@@ -174,6 +181,22 @@ def suppressions(repository: Repository, asked: Measure) -> Numbers:
     return {TOTAL: comments + ignored}
 
 
+def listed_words(repository: Repository, asked: Measure) -> Numbers:
+    """How often each file that is not a test holds one of the words, whole and in any case. Every text file
+    counts, not only code, because settings and pages ship too. The settings that list the words do not."""
+    pattern = re.compile(rf"(?<![A-Za-z0-9])(?:{'|'.join(map(re.escape, asked.words))})(?![A-Za-z0-9])",
+                         re.IGNORECASE)
+    found = {}
+    for path in repository.files():
+        if path == CONFIG or is_test(path) or any(fnmatch.fnmatchcase(path, each) for each in asked.exclude):
+            continue
+        try:
+            found[path] = len(pattern.findall(repository.read(path)))
+        except UnicodeDecodeError:
+            continue
+    return {path: number for path, number in found.items() if number}
+
+
 def commanded(repository: Repository, name: str, asked: Measure) -> Numbers:
     """What the command prints as JSON: a number, or an object of names and numbers. `read` picks it from
     inside a larger object."""
@@ -198,7 +221,7 @@ def commanded(repository: Repository, name: str, asked: Measure) -> Numbers:
 
 
 def measured(repository: Repository, measures: Mapping[str, Measure]) -> dict[str, Numbers]:
-    builtins = {"file-lines": long_files, "suppressions": suppressions}
+    builtins = {"file-lines": long_files, "suppressions": suppressions, "words": listed_words}
     return {name: builtins[asked.builtin](repository, asked) if asked.builtin
             else commanded(repository, name, asked) for name, asked in measures.items()}
 

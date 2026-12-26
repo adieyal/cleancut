@@ -1,4 +1,5 @@
-"""cleancut check | explain CA0nn | standard | init DIR --package NAME | adr-check | adr-required | ratchet"""
+"""cleancut check | explain CA0nn | standard | init DIR --package NAME | adr-check | adr-required | ratchet
+| coverage REPORT..."""
 
 import argparse
 import keyword
@@ -9,7 +10,7 @@ import sys
 from importlib.resources import as_file, files
 from pathlib import Path
 
-from . import __version__, adr, checker, ratchet, repository, rules
+from . import __version__, adr, checker, coverage, ratchet, repository, rules
 
 RENAMED = {"gitignore": ".gitignore", "pre-commit-config.yaml": ".pre-commit-config.yaml"}
 
@@ -57,6 +58,11 @@ def check_repository(args: argparse.Namespace) -> int:
             for line in passed:
                 print(line)
             return report(missing)
+        case "coverage":
+            levels, problems = coverage.check(here, config, base, args.reports)
+            for line in levels:
+                print(line)
+            return report(problems)
         case _:
             return report(ratchet.check(here, config, base, init=args.init, lower=args.lower))
 
@@ -80,9 +86,12 @@ def main(argv: list[str] | None = None) -> int:
     start.add_argument("--package", required=True)
     for name, about in (("adr-check", "check that ADR numbers are unique and their status is known"),
                         ("adr-required", "check that a branch changing a contract also changes an ADR"),
-                        ("ratchet", "check that the numbers in the limits file have not risen")):
+                        ("ratchet", "check that the numbers in the limits file have not risen"),
+                        ("coverage", "check that tests run the changed lines, from lcov reports")):
         command = commands.add_parser(name, help=about)
         command.add_argument("--base", metavar="COMMIT", help="what to compare with (default: origin/main)")
+        if name == "coverage":
+            command.add_argument("reports", type=Path, nargs="+", metavar="REPORT", help="an lcov report")
         if name == "ratchet":
             writing = command.add_mutually_exclusive_group()
             writing.add_argument("--init", action="store_true", help="record numbers for new measures")

@@ -87,7 +87,7 @@ def settings(repository: Repository) -> Mapping[str, object]:
         found = tomllib.loads(repository.read(CONFIG))
     except tomllib.TOMLDecodeError as error:
         raise CannotRun(f"{CONFIG}: {error}") from error
-    only_known(found, {"base", "adr", "ratchet"}, "the top level")
+    only_known(found, {"base", "adr", "ratchet", "coverage"}, "the top level")
     return found
 
 
