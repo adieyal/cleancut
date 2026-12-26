@@ -1,5 +1,5 @@
 """cleancut check | explain CA0nn | standard | init DIR --package NAME | adr-check | adr-required | ratchet
-| coverage REPORT..."""
+| coverage REPORT... | red-first"""
 
 import argparse
 import keyword
@@ -10,7 +10,7 @@ import sys
 from importlib.resources import as_file, files
 from pathlib import Path
 
-from . import __version__, adr, checker, coverage, ratchet, repository, rules
+from . import __version__, adr, checker, coverage, ratchet, redfirst, repository, rules
 
 RENAMED = {"gitignore": ".gitignore", "pre-commit-config.yaml": ".pre-commit-config.yaml"}
 
@@ -63,6 +63,11 @@ def check_repository(args: argparse.Namespace) -> int:
             for line in levels:
                 print(line)
             return report(problems)
+        case "red-first":
+            passed, problems = redfirst.check(here, config, base)
+            for line in passed:
+                print(line)
+            return report(problems)
         case _:
             return report(ratchet.check(here, config, base, init=args.init, lower=args.lower))
 
@@ -87,7 +92,8 @@ def main(argv: list[str] | None = None) -> int:
     for name, about in (("adr-check", "check that ADR numbers are unique and their status is known"),
                         ("adr-required", "check that a branch changing a contract also changes an ADR"),
                         ("ratchet", "check that the numbers in the limits file have not risen"),
-                        ("coverage", "check that tests run the changed lines, from lcov reports")):
+                        ("coverage", "check that tests run the changed lines, from lcov reports"),
+                        ("red-first", "check that each fix has a test that fails without it")):
         command = commands.add_parser(name, help=about)
         command.add_argument("--base", metavar="COMMIT", help="what to compare with (default: origin/main)")
         if name == "coverage":

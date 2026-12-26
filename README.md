@@ -6,7 +6,7 @@ The standard places every file: business modules with one public surface, a faca
 
 The checker uses only the standard library and finds modules on its own. It needs Python 3.11 or later.
 
-cleancut also ships four [repository checks](#repository-checks) that work in a project of any language or layout. You can use any of them without adopting the standard.
+cleancut also ships five [repository checks](#repository-checks) that work in a project of any language or layout. You can use any of them without adopting the standard.
 
 ## New project
 
@@ -68,11 +68,12 @@ The starter is a small working service, with tests for each layer and a pre-comm
 | `adr-required` | A branch changes a contract, such as permissions or dependencies, without an ADR. |
 | `ratchet` | A number you want to bring down has risen, such as lint suppressions or type errors. |
 | `coverage` | Tests don't run enough of the changed lines, or of a directory. It reads test reports, so it is a command and not a hook. |
+| `red-first` | A commit says it is a fix, and no test that came with it fails without the fix. |
 
 An ADR is a file named `NNNN-short-title.md` directly in any `docs/adr/` folder. It starts with front matter that has a `status`: `proposed`, `accepted`, `rejected` or `superseded by NNNN`.
 
 ```yaml
-default_install_hook_types: [pre-commit, pre-push]   # adr-required runs before a push
+default_install_hook_types: [pre-commit, pre-push]   # adr-required and red-first run before a push
 repos:
   - repo: https://github.com/adieyal/cleancut
     rev: v0.3.0
@@ -80,6 +81,7 @@ repos:
       - id: adr-check
       - id: adr-required
       - id: ratchet
+      - id: red-first
 ```
 
 Run them in CI too, because a clone without the hooks checks nothing: `pre-commit run --all-files`, then the same with `--hook-stage pre-push`.
@@ -128,6 +130,18 @@ exclude = ["*/migrations/*"]
 
 [coverage.levels]                        # percent of all lines, for each directory that has a level
 "services/api" = 85
+
+[red-first]
+links = [".venv", "node_modules"]        # installed dependencies that the old code borrows; this is the default
+
+[[red-first.suites]]
+code = ["*/src/*.py"]                    # a fix that changes one of these needs a test
+tests = ["*/tests/*"]                    # tests, and the files they use
+run = ["test_*.py"]                      # the names of the tests that can be run
+project = "pyproject.toml"               # run in the nearest directory above the test that holds this file
+command = [".venv/bin/python", "-m", "pytest", "-q", "{test}"]
+environment = { PYTHONPATH = "{project}/src" }   # so that the old code is tested, and not the installed code
+failed = [1]                             # exit statuses that mean a test failed; this is the default
 ```
 
 **`adr-required`** compares the working tree with the merge base. A commit trailer `ADR: <path or reason>` also passes, and the hook prints it so that a reviewer sees it. Changing `cleancut.toml` itself always counts as a contract change.
@@ -136,9 +150,11 @@ exclude = ["*/migrations/*"]
 
 **`coverage`** reads lcov reports, which most test runners can write: `cleancut coverage api/coverage.lcov web/lcov.info`. Relative paths in a report start at the directory the report is in, so write it to the directory the tests run in. It lists each changed line that no test runs. A source file that no report mentions is not checked, so tell the test runner to report files that no test loads. With coverage.py that is `source`.
 
+**`red-first`** judges each commit in the branch whose subject starts with "fix", "fixes", "fixed", "bugfix" or "hotfix". It takes the tests that came with the fix, or earlier in the branch, and runs them on copies of the commit before the fix and of the fix itself. One of them must fail on the first and pass on the second. A test that cannot even be loaded without the fix proves nothing. `{tree}` is the root of the copy and `{project}` the directory the command runs in. Check once that the tests load the copy's code: an installed package can come before it. If a fix cannot be tested, give its commit the trailer `Unproven: <reason>`, which the hook prints.
+
 The base is `--base`, else `$CLEANCUT_BASE`, else `base` in `cleancut.toml`. Exit status 1 means there are findings. Status 2 means the check could not run, for example because the base commit is missing. CI needs enough history to find the merge base.
 
-The checks catch mistakes, not evasion: a trailer can hold an empty excuse, and anyone who can merge can change the settings.
+The checks catch mistakes, not evasion: a trailer can hold an empty excuse, a fix can be called something else, and anyone who can merge can change the settings.
 
 ## Extending it per project
 
